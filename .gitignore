@@ -1,0 +1,16 @@
+# Run output, transcripts and local artifacts (contain tenant URLs; never commit)
+**/Runs/
+**/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]/
+*.bak
+*.zip
+*.log
+*Transcript*.txt
+
+# Client profiles hold client environment details; they live in ScriptData and the client project, never here
+*ClientProfile*.psd1
+
+Claude outputs/
+
+# Script settings files (sign-in settings, recipients, DPAPI-protected secrets): kept next to the deployed script, never committed
+*.settings.csv
+*.settings.xlsx

@@ -1,0 +1,76 @@
+# GitHubPublish.rules - what Publish-PTCCGitHubMirror.ps1 copies from the Scripts repo to
+# GitHub (sidney-protecon/Scripts). Client-neutral Protecon scripts only; personal scripts,
+# client run sheets and anything naming a client never go to GitHub.
+#
+# One rule per line:  + <pattern>  include    - <pattern>  exclude
+# Patterns are PowerShell -like wildcards (case-insensitive) on the repo path with '/' (e.g. HubSetup/*).
+# Rules are read top to bottom and the LAST matching rule wins. A path no rule matches is excluded.
+# Client names are checked separately: every published file is scanned against the block-terms
+# file in ScriptData\GitTools (never in this repo); a hit stops the publish.
+#
+# 8 Dec 2026: top-level scripts are no longer published by default (most were written for one
+# client and name its tenants, servers or accounts). Only the folders below and the listed
+# client-neutral top-level scripts are published.
+
+# --- Include: script folders (client-neutral, client details come from a client profile) ---
++ */*.ps1
++ */*.psm1
++ */*.psd1
++ */*.py
++ */*.md
++ GitTools/*.rules
++ .gitignore
++ README.md
+
+# --- Include: client-neutral top-level scripts (checked 8 Dec 2026) ---
++ AppMonitor.ps1
++ AppMonitor.py
++ Collect-MigrationScripts.ps1
++ Configure-SharePointSqlServer.ps1
++ Export-EXOArchiveMailboxReport.ps1
++ Fix-ExportDedup-And-LiveStatusExplained.ps1
++ Get-MigrationStatus.ps1
++ Install-M365MigrationModules.ps1
++ Install-SharePointSqlServer.ps1
++ Invoke-IPCleanupExecute.ps1
++ Invoke-TenantCleanup.ps1
++ Request-SPOPersonalSiteBulkProvisioning.ps1
++ Verify-DestinationMailboxes.ps1
++ sharegate_compare.py
++ sharegate_lookup.py
+
+# --- Exclude: personal ---
+- Personal/*
+- NotepadPlusPlus/*
+
+# --- Exclude: third-party tools (download them from the vendor instead) ---
+- Tools/*
+
+# --- Exclude: client-owned scripts ---
+- ScanContractorComputer*.ps1
+
+# --- Exclude: held back until their client-specific values move into a client profile ---
+- Clockify/Import-ClockifyTimesheet.ps1
+- ServerOps/Copy-FilesToServers.ps1
+- ShareGateFleet/*
+
+# --- Exclude: old copies (the current script without a suffix is published) ---
+- *-backup*
+- *-bkp*
+- *-v[0-9]*
+- *_v[0-9]*
+
+# --- Exclude: data, output and secrets (never published, whatever the rules above say) ---
+- *ClientProfile*.psd1
+- *.csv
+- *.settings.*
+- *.xlsx
+- *.xls
+- *.zip
+- *.7z
+- *.log
+- *.pyc
+- __pycache__/*
+- Logs/*
+- Claude outputs/*
+- */Runs/*
