@@ -47,6 +47,7 @@
 + Set-PTCCMrmHold.ps1
 + sharegate_compare.py
 + sharegate_lookup.py
++ Sync-PTCCBatchDestinations.ps1
 + Sync-PTCCBatchesFromHistory.ps1
 + Verify-DestinationMailboxes.ps1
 
