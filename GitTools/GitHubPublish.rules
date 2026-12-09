@@ -26,20 +26,29 @@
 + AppMonitor.ps1
 + AppMonitor.py
 + Collect-MigrationScripts.ps1
++ Compare-PTCCItemCounts.ps1
 + Configure-SharePointSqlServer.ps1
 + Export-EXOArchiveMailboxReport.ps1
++ Export-PTCCShareGateSessionLogs.ps1
 + Fix-ExportDedup-And-LiveStatusExplained.ps1
-+ Get-PTCCMrmHoldStatus.ps1
 + Get-MigrationStatus.ps1
++ Get-PTCCMailboxSizesForBatching.ps1
++ Get-PTCCMrmHoldStatus.ps1
 + Install-M365MigrationModules.ps1
++ Install-PTCCPS7AndVSCode.ps1
 + Install-SharePointSqlServer.ps1
 + Invoke-IPCleanupExecute.ps1
++ Invoke-PTCCIPCleanupScan.ps1
 + Invoke-TenantCleanup.ps1
++ Merge-KeraunosFullMatchMap.ps1
++ Push-PTCCBatchesToServers.ps1
++ Remove-PTCCDuplicateSourceRows.ps1
 + Request-SPOPersonalSiteBulkProvisioning.ps1
 + Set-PTCCMrmHold.ps1
-+ Verify-DestinationMailboxes.ps1
 + sharegate_compare.py
 + sharegate_lookup.py
++ Sync-PTCCBatchesFromHistory.ps1
++ Verify-DestinationMailboxes.ps1
 
 # --- Exclude: personal ---
 - Personal/*
