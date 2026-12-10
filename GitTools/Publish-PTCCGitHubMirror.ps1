@@ -13,8 +13,8 @@
 
       1. Checks the source branch (default main) is committed and equals the Forgejo copy
          (origin-previous/main), so GitHub only ever gets what Forgejo already has.
-      2. Lists the files committed on that branch and applies GitHubPublish.rules (last matching
-         rule wins; unmatched files are excluded). Personal scripts, old -backup/-vN copies, data,
+      2. Lists the files committed on that branch and applies GitHubPublish.rules as committed on
+         that branch (last matching rule wins; unmatched files are excluded). Personal scripts, old -backup/-vN copies, data,
          logs and client profiles are excluded by the rules.
       3. Exports the included files from the commit (not the working folder) to a staging folder,
          checks each file's size (-MaxFileMB), scans text files for embedded credentials and
@@ -148,7 +148,7 @@
 
 .NOTES
     Script      : Publish-PTCCGitHubMirror.ps1
-    Version     : 1.2.0
+    Version     : 1.3.0
     Author      : Sidney Robin, ProteconCorp, LLC
     Assisted by : ProteconCorp, LLC's commercially containerized AI
     Contact     : sidney.robin@protecontech.com
@@ -158,6 +158,14 @@
     Requires    : Git for Windows (git, Git Credential Manager for the GitHub sign-in), PowerShell 7.
 
     Changelog:
+      1.3.0  2026-12-10  Rules come from the commit being published: a rules file inside the repo
+                         (and every '@include' it names) is read with git show from that commit,
+                         not from the working folder, so the rules always match the files; a rules
+                         file missing from the commit stops the run; uncommitted rule changes give a
+                         warning and are not used ('@include' paths in the repo must stay next to or
+                         below the rules file). A rules file outside the repo is still read from disk,
+                         with a warning. 1.2.0 read the working-folder rules against older committed
+                         files, so a preview could select files the committed rules did not list.
       1.2.0  2026-12-10  Publishing targets: -Target <name>|All with -TargetsPath (targets file in
                          ScriptData: GitHub URL, rules file, publish-repo folder, object format per
                          target); one manifest per target (target name in the file name); exit
@@ -256,7 +264,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '1.2.0'
+$ScriptVersion = '1.3.0'
 if ($WhatIfPreference) { $Preview = [switch]$true }   # -WhatIf behaves as -Preview
 $ScriptName = 'Publish-PTCCGitHubMirror'
 if ($Version) { "$ScriptName.ps1 v$ScriptVersion"; return }
@@ -277,26 +285,42 @@ function Invoke-Git {
 
 function Read-PublishRule {
     # '+ pattern' include, '- pattern' exclude, '@include <file>' reads another rules file in place.
-    param([Parameter(Mandatory)][string]$Path, [int]$Depth = 0)
-    if ($Depth -gt 3) { throw "Rules '@include' nested more than 3 levels deep at $Path" }
+    # With -Commit, RulesRef is a repo path ('GitTools/GitHubPublish.rules') read from that commit,
+    # so the rules always match the files being published; without it, RulesRef is a file on disk.
+    param([Parameter(Mandatory)][string]$RulesRef, [string]$Commit, [int]$Depth = 0)
+    if ($Depth -gt 3) { throw "Rules '@include' nested more than 3 levels deep at $RulesRef" }
     $rules = [System.Collections.Generic.List[object]]::new()
-    $name = [System.IO.Path]::GetFileName($Path)
+    $name = [System.IO.Path]::GetFileName($RulesRef)
+    if ($Commit) {
+        $lines = Invoke-Git @('-C', $RepoPath, 'show', ('{0}:{1}' -f $Commit, $RulesRef)) -AllowFailure
+        if ($LASTEXITCODE -ne 0) { throw "Rules file $RulesRef is not in the commit being published ($($Commit.Substring(0, 10))). Commit it on this branch first." }
+    }
+    else { $lines = Get-Content -LiteralPath $RulesRef -Encoding UTF8 }
+    $script:RuleFilesRead.Add($RulesRef)
     $n = 0
-    foreach ($line in (Get-Content -LiteralPath $Path -Encoding UTF8)) {
+    foreach ($line in $lines) {
         $n++
         $t = $line.Trim()
         if ($t -eq '' -or $t.StartsWith('#')) { continue }
         if ($t -match '^@include\s+(.+)$') {
             $inc = $Matches[1].Trim()
-            $incPath = if ([System.IO.Path]::IsPathRooted($inc)) { $inc } else { Join-Path (Split-Path -Parent $Path) $inc }
-            if (-not (Test-Path -LiteralPath $incPath -PathType Leaf)) { throw "Rules file $name line ${n}: '@include' file not found: $incPath" }
-            foreach ($r in (Read-PublishRule -Path $incPath -Depth ($Depth + 1))) { $rules.Add($r) }
+            if ($Commit) {
+                if ([System.IO.Path]::IsPathRooted($inc) -or $inc -match '(^|[\\/])\.\.([\\/]|$)') { throw "Rules file $name line ${n}: '@include' must name a file in the repo next to or below the rules file: $inc" }
+                $dir = [System.IO.Path]::GetDirectoryName($RulesRef) -replace '\\', '/'
+                $incRef = if ($dir) { '{0}/{1}' -f $dir, ($inc -replace '\\', '/') } else { $inc -replace '\\', '/' }
+                foreach ($r in (Read-PublishRule -RulesRef $incRef -Commit $Commit -Depth ($Depth + 1))) { $rules.Add($r) }
+            }
+            else {
+                $incPath = if ([System.IO.Path]::IsPathRooted($inc)) { $inc } else { Join-Path (Split-Path -Parent $RulesRef) $inc }
+                if (-not (Test-Path -LiteralPath $incPath -PathType Leaf)) { throw "Rules file $name line ${n}: '@include' file not found: $incPath" }
+                foreach ($r in (Read-PublishRule -RulesRef $incPath -Depth ($Depth + 1))) { $rules.Add($r) }
+            }
             continue
         }
         if ($t -notmatch '^([+-])\s+(.+)$') { throw "Rules file $name line ${n}: expected '+ pattern', '- pattern' or '@include file', got '$t'" }
         $rules.Add([pscustomobject]@{ Include = ($Matches[1] -eq '+'); Pattern = $Matches[2].Trim(); Line = ('{0} line {1}' -f $name, $n) })
     }
-    if ($Depth -eq 0 -and $rules.Count -eq 0) { throw "Rules file has no rules: $Path" }
+    if ($Depth -eq 0 -and $rules.Count -eq 0) { throw "Rules file has no rules: $RulesRef" }
     return , $rules.ToArray()
 }
 
@@ -415,6 +439,7 @@ foreach ($run in $runs) {
     if ($run.MirrorPath -like '*OneDrive*') { throw "Keep the publish repo outside OneDrive (got $($run.MirrorPath))." }
 }
 $script:ExitCode = 0
+$script:RuleFilesRead = [System.Collections.Generic.List[string]]::new()
 
 function Invoke-Publish {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
@@ -430,7 +455,6 @@ function Invoke-Publish {
     )
     Write-Host ("{0} v{1} | Mode: {2}" -f $ScriptName, $ScriptVersion, $(if ($Preview) { 'Preview' } else { 'Publish' }))
     Write-Host "  Source : $RepoPath ($Branch, must match $SourceRemote/$Branch)"
-    Write-Host "  Rules  : $RulesPath"
     Write-Host "  Terms  : $BlockTermsPath"
     if (-not (Test-Path -LiteralPath $BlockTermsPath -PathType Leaf)) {
         Write-Warning "Block-terms file not found: $BlockTermsPath. Create it (one client name, domain or server-name pattern per line) before publishing; nothing was checked or published."
@@ -460,7 +484,22 @@ function Invoke-Publish {
     Write-Host ("  Commit : {0} ({1}) {2} [object format {3}]" -f $short, $commitDate, $subject, $fmt)
 
     # 2. Files and rules
-    $rules = Read-PublishRule -Path $RulesPath
+    $script:RuleFilesRead = [System.Collections.Generic.List[string]]::new()
+    $repoPrefix = $RepoPath.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    if ($RulesPath.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $rulesRel = $RulesPath.Substring($repoPrefix.Length) -replace '\\', '/'
+        $rules = Read-PublishRule -RulesRef $rulesRel -Commit $local
+        Write-Host ("  Rules  : {0} as committed in {1}" -f ($script:RuleFilesRead -join ' + '), $short)
+        $wtDiff = Invoke-Git (@('-C', $RepoPath, 'diff', '--name-only', $local, '--') + @($script:RuleFilesRead)) -AllowFailure
+        if (@($wtDiff).Count -gt 0) {
+            Write-Warning ("Uncommitted rule changes are not used: {0} differs from {1}. Commit and push the rules to publish with them." -f ($wtDiff -join ', '), $short)
+        }
+    }
+    else {
+        $rules = Read-PublishRule -RulesRef $RulesPath
+        Write-Host "  Rules  : $RulesPath"
+        Write-Warning "The rules file is outside the repo, so it is read from disk and is not tied to the commit being published."
+    }
     $tree = Invoke-Git @('-C', $RepoPath, '-c', 'core.quotePath=false', 'ls-tree', '-r', '-l', $local)
     $files = foreach ($line in $tree) {
         if ($line -notmatch '^(\d+)\s+(\w+)\s+([0-9a-f]+)\s+(-|\d+)\t(.+)$') { continue }
