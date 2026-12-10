@@ -1,0 +1,20 @@
+# SROBINPublish.rules - what Publish-PTCCGitHubMirror.ps1 (target "Company" in
+# ScriptData\GitTools\GitHubTargets.psd1) copies from the Scripts repo to the company GitHub repo.
+#
+# Scope: the same client-neutral Protecon and project scripts as GitHubPublish.rules (the shared
+# list is included below, so new scripts added there are published here too), minus personal
+# tooling. Personal = automation Sidney built for his own use; it may also be used on projects
+# or for Protecon, but it stays in Forgejo and the personal GitHub repo only.
+# The same client-term check runs (block-terms file in ScriptData\GitTools).
+#
+# Rules are read top to bottom and the LAST matching rule wins; a path no rule matches is excluded.
+# To mark another folder or script as personal, add a '- <pattern>' line to the Personal section.
+
+@include GitHubPublish.rules
+
+# --- Personal (stays in Forgejo and the personal GitHub repo) ---
+- Clockify/*
+- WorkCapture/*
+- NotepadPlusPlus/*
+- Tools/*
+- GitTools/*

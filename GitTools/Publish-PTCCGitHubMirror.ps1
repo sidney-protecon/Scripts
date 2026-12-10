@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Publishes the Protecon scripts from the Scripts repo (Forgejo, SHA-256) to the GitHub repo
-    (SHA-256 by default) as a clean, filtered snapshot, using an include/exclude rules file.
+    Publishes the Protecon scripts from the Scripts repo (Forgejo, SHA-256) to one or more GitHub
+    repos as clean, filtered snapshots, each with its own include/exclude rules file.
 
 .DESCRIPTION
     The Scripts repo's history holds files that must not go to GitHub (personal scripts, old
@@ -30,6 +30,22 @@
     starts fresh with the first sync. Use -Preview to see what would be published without
     touching the mirror. A manifest CSV of every file (included or excluded, rule, size, findings)
     is written to -OutputFolder on every run.
+
+    Targets (from 1.2.0): -Target publishes to a GitHub repo defined in the targets file
+    (-TargetsPath, kept in ScriptData): each target names its GitHub URL, rules file, publish-repo
+    folder and object format. -Target All publishes every target in the file in turn (one
+    confirmation per push); the run exits with the highest exit code of the targets. Without
+    -Target the script works as before with -GitHubUrl, -RulesPath, -MirrorPath and -ObjectFormat.
+    A rules file can start from another one with '@include <file>' (path relative to the rules
+    file); later rules still win, so a rules file can include the shared list and exclude more.
+
+    GitHub main that holds commits this publisher did not make (for example a first commit made in
+    GitHub Desktop) is never overwritten silently: the push is refused by GitHub, the run stops
+    with exit 2 and says so. -ReplaceRemoteHistory replaces GitHub main with the clean snapshot
+    after its own confirmation (force push with lease on the commit that was read, so a change
+    made in between is not overwritten). The replaced commits are no longer on main but can stay
+    in GitHub's storage until GitHub removes them; deleting and recreating the GitHub repo removes
+    them at once.
 
 .PARAMETER RepoPath
     The Scripts repo. Default: $HOME\OneDrive - ProteconTech\Documents\Scripts.
@@ -74,6 +90,20 @@
 .PARAMETER OutputFolder
     Manifest CSV folder. Default: $HOME\OneDrive - ProteconTech\Documents\ScriptData\GitTools.
 
+.PARAMETER Target
+    Name of a target in the targets file, or All for every target. With -Target, the GitHub URL,
+    rules file, publish-repo folder and object format come from the targets file; passing
+    -GitHubUrl, -RulesPath, -MirrorPath or -ObjectFormat as well stops the run.
+
+.PARAMETER TargetsPath
+    Targets file (PowerShell data file with a Targets list; keys Name, GitHubUrl, RulesFile
+    relative to -RepoPath, MirrorFolder under $HOME\GitMirror, ObjectFormat). Default:
+    $HOME\OneDrive - ProteconTech\Documents\ScriptData\GitTools\GitHubTargets.psd1.
+
+.PARAMETER ReplaceRemoteHistory
+    Allows replacing GitHub main when it holds commits this publisher did not make. Asks for its
+    own confirmation and pushes with a lease on the GitHub commit that was read.
+
 .PARAMETER Version
     Print the script version and exit.
 
@@ -95,22 +125,51 @@
     Preview that accepts a reviewed credential-scan finding in one file.
 
 .EXAMPLE
+    & "$HOME\OneDrive - ProteconTech\Documents\Scripts\GitTools\Publish-PTCCGitHubMirror.ps1" -Target All -Preview
+
+    Previews every target in the targets file (for example the personal repo and the company
+    repo), each with its own rules and manifest.
+
+.EXAMPLE
+    & "$HOME\OneDrive - ProteconTech\Documents\Scripts\GitTools\Publish-PTCCGitHubMirror.ps1" -Target All
+
+    Publishes main to every target; run after each merge into main.
+
+.EXAMPLE
+    & "$HOME\OneDrive - ProteconTech\Documents\Scripts\GitTools\Publish-PTCCGitHubMirror.ps1" -Target Company -ReplaceRemoteHistory
+
+    First publish to a GitHub repo that already holds an unrelated commit: replaces its main with
+    the clean snapshot after confirmation.
+
+.EXAMPLE
     & "$HOME\OneDrive - ProteconTech\Documents\Scripts\GitTools\Publish-PTCCGitHubMirror.ps1" -Version
 
     Prints the script version.
 
 .NOTES
     Script      : Publish-PTCCGitHubMirror.ps1
-    Version     : 1.1.1
+    Version     : 1.2.0
     Author      : Sidney Robin, ProteconCorp, LLC
     Assisted by : ProteconCorp, LLC's commercially containerized AI
     Contact     : sidney.robin@protecontech.com
     Copyright   : (c) 2026 ProteconCorp, LLC. All rights reserved.
     Licence     : Proprietary to ProteconCorp, LLC. Not for distribution without written authorization from ProteconCorp, LLC.
-    Updated     : 2026-12-08
+    Updated     : 2026-12-10
     Requires    : Git for Windows (git, Git Credential Manager for the GitHub sign-in), PowerShell 7.
 
     Changelog:
+      1.2.0  2026-12-10  Publishing targets: -Target <name>|All with -TargetsPath (targets file in
+                         ScriptData: GitHub URL, rules file, publish-repo folder, object format per
+                         target); one manifest per target (target name in the file name); exit
+                         code is the highest of the targets. Rules files accept '@include <file>'
+                         (up to 3 levels); the manifest Rule column now names the rules file.
+                         GitHub main holding commits not made by this publisher: the rejected push
+                         stops with exit 2 and an explanation (was exit 1, 'git push failed');
+                         -ReplaceRemoteHistory replaces it after its own confirmation with a
+                         force push leased on the commit read; a protected-branch refusal says so.
+                         GitHub main is read back after every push and must equal the mirror
+                         commit. Invoke-Publish takes BlockTermsPath and ReplaceRemoteHistory as
+                         parameters (PSScriptAnalyzer unused-parameter finding cleared).
       1.1.1  2026-12-08  Client-term check: every included file path and text file is scanned
                          against the block-terms file (-BlockTermsPath, regex per line, kept in
                          ScriptData); a hit stops the run (exit 3) and cannot be accepted; a
@@ -181,13 +240,23 @@ param(
     [Parameter(ParameterSetName = 'Run')]
     [string]$OutputFolder = (Join-Path $HOME 'OneDrive - ProteconTech\Documents\ScriptData\GitTools'),
 
+    [Parameter(ParameterSetName = 'Run')]
+    [ValidatePattern('^[A-Za-z0-9_-]+$')]
+    [string]$Target,
+
+    [Parameter(ParameterSetName = 'Run')]
+    [string]$TargetsPath = (Join-Path $HOME 'OneDrive - ProteconTech\Documents\ScriptData\GitTools\GitHubTargets.psd1'),
+
+    [Parameter(ParameterSetName = 'Run')]
+    [switch]$ReplaceRemoteHistory,
+
     [Parameter(Mandatory, ParameterSetName = 'Version')]
     [switch]$Version
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '1.1.1'
+$ScriptVersion = '1.2.0'
 if ($WhatIfPreference) { $Preview = [switch]$true }   # -WhatIf behaves as -Preview
 $ScriptName = 'Publish-PTCCGitHubMirror'
 if ($Version) { "$ScriptName.ps1 v$ScriptVersion"; return }
@@ -207,17 +276,27 @@ function Invoke-Git {
 }
 
 function Read-PublishRule {
-    param([Parameter(Mandatory)][string]$Path)
+    # '+ pattern' include, '- pattern' exclude, '@include <file>' reads another rules file in place.
+    param([Parameter(Mandatory)][string]$Path, [int]$Depth = 0)
+    if ($Depth -gt 3) { throw "Rules '@include' nested more than 3 levels deep at $Path" }
     $rules = [System.Collections.Generic.List[object]]::new()
+    $name = [System.IO.Path]::GetFileName($Path)
     $n = 0
     foreach ($line in (Get-Content -LiteralPath $Path -Encoding UTF8)) {
         $n++
         $t = $line.Trim()
         if ($t -eq '' -or $t.StartsWith('#')) { continue }
-        if ($t -notmatch '^([+-])\s+(.+)$') { throw "Rules file line ${n}: expected '+ pattern' or '- pattern', got '$t'" }
-        $rules.Add([pscustomobject]@{ Include = ($Matches[1] -eq '+'); Pattern = $Matches[2].Trim(); Line = $n })
+        if ($t -match '^@include\s+(.+)$') {
+            $inc = $Matches[1].Trim()
+            $incPath = if ([System.IO.Path]::IsPathRooted($inc)) { $inc } else { Join-Path (Split-Path -Parent $Path) $inc }
+            if (-not (Test-Path -LiteralPath $incPath -PathType Leaf)) { throw "Rules file $name line ${n}: '@include' file not found: $incPath" }
+            foreach ($r in (Read-PublishRule -Path $incPath -Depth ($Depth + 1))) { $rules.Add($r) }
+            continue
+        }
+        if ($t -notmatch '^([+-])\s+(.+)$') { throw "Rules file $name line ${n}: expected '+ pattern', '- pattern' or '@include file', got '$t'" }
+        $rules.Add([pscustomobject]@{ Include = ($Matches[1] -eq '+'); Pattern = $Matches[2].Trim(); Line = ('{0} line {1}' -f $name, $n) })
     }
-    if ($rules.Count -eq 0) { throw "Rules file has no rules: $Path" }
+    if ($Depth -eq 0 -and $rules.Count -eq 0) { throw "Rules file has no rules: $Path" }
     return , $rules.ToArray()
 }
 
@@ -227,7 +306,7 @@ function Test-PublishPath {
     $result = [pscustomobject]@{ Include = $false; Rule = '(no rule)' }
     foreach ($r in $Rules) {
         if ($RepoRelativePath -like $r.Pattern) {
-            $result = [pscustomobject]@{ Include = $r.Include; Rule = ('{0} {1} (line {2})' -f ($(if ($r.Include) { '+' } else { '-' })), $r.Pattern, $r.Line) }
+            $result = [pscustomobject]@{ Include = $r.Include; Rule = ('{0} {1} ({2})' -f ($(if ($r.Include) { '+' } else { '-' })), $r.Pattern, $r.Line) }
         }
     }
     return $result
@@ -289,16 +368,52 @@ function Find-BlockedTerm {
 $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue
 if (-not $git) { throw 'git was not found on PATH.' }
 $RepoPath = (Resolve-Path -LiteralPath $RepoPath).ProviderPath
-if (-not $RulesPath) { $RulesPath = Join-Path $RepoPath 'GitTools\GitHubPublish.rules' }
-$RulesPath = (Resolve-Path -LiteralPath $RulesPath).ProviderPath
-$MirrorPath = [System.IO.Path]::GetFullPath($MirrorPath)
-if ($MirrorPath -like '*OneDrive*') { throw "Keep the mirror outside OneDrive (got $MirrorPath)." }
 if (-not (Test-Path -LiteralPath $OutputFolder)) { New-Item -ItemType Directory -Path $OutputFolder -Force -WhatIf:$false | Out-Null }
 $OutputFolder = (Resolve-Path -LiteralPath $OutputFolder).ProviderPath
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$manifestPath = Join-Path $OutputFolder ("GitHubPublish-{0}-{1}.csv" -f $(if ($Preview) { 'Preview' } else { 'Run' }), $stamp)
-$staging = Join-Path ([System.IO.Path]::GetTempPath()) ("ptcc-ghpub-" + [guid]::NewGuid().ToString('N'))
-$tempIndex = Join-Path ([System.IO.Path]::GetTempPath()) ("ptcc-ghidx-" + [guid]::NewGuid().ToString('N'))
+
+# Publishing runs: one per target (-Target), or the single run described by the parameters.
+$runs = [System.Collections.Generic.List[object]]::new()
+if ($Target) {
+    $conflict = @('GitHubUrl', 'RulesPath', 'MirrorPath', 'ObjectFormat' | Where-Object { $PSBoundParameters.ContainsKey($_) })
+    if ($conflict.Count -gt 0) { throw "-Target takes the GitHub URL, rules file, publish-repo folder and object format from $TargetsPath; do not also pass -$($conflict -join ', -')." }
+    if (-not (Test-Path -LiteralPath $TargetsPath -PathType Leaf)) { throw "Targets file not found: $TargetsPath" }
+    $definitions = @((Import-PowerShellDataFile -LiteralPath $TargetsPath).Targets)
+    if ($definitions.Count -eq 0) { throw "Targets file has no Targets: $TargetsPath" }
+    $names = @($definitions | ForEach-Object { $_.Name })
+    if ($Target -ne 'All') {
+        $definitions = @($definitions | Where-Object { $_.Name -eq $Target })
+        if ($definitions.Count -eq 0) { throw "Target '$Target' is not in $TargetsPath (targets: $($names -join ', '))." }
+    }
+    foreach ($d in $definitions) {
+        foreach ($key in 'Name', 'GitHubUrl', 'RulesFile', 'MirrorFolder', 'ObjectFormat') {
+            if (-not $d.ContainsKey($key) -or [string]::IsNullOrWhiteSpace([string]$d[$key])) { throw "Target '$($d['Name'])' in $TargetsPath has no $key." }
+        }
+        if ($d.Name -notmatch '^[A-Za-z0-9_-]+$' -or $d.Name -eq 'All') { throw "Target name '$($d.Name)' is not allowed (letters, digits, _ and -; not All)." }
+        if ($d.GitHubUrl -notmatch '^(https|file)://') { throw "Target '$($d.Name)': GitHubUrl must start with https:// or file://." }
+        if (@('sha256', 'sha1') -notcontains $d.ObjectFormat) { throw "Target '$($d.Name)': ObjectFormat must be sha256 or sha1." }
+        if ([System.IO.Path]::IsPathRooted([string]$d.RulesFile)) { throw "Target '$($d.Name)': RulesFile must be relative to the repo ($RepoPath)." }
+        $mirror = [string]$d.MirrorFolder
+        if (-not [System.IO.Path]::IsPathRooted($mirror)) { $mirror = Join-Path (Join-Path $HOME 'GitMirror') $mirror }
+        $runs.Add([pscustomobject]@{
+                Name         = [string]$d.Name
+                GitHubUrl    = [string]$d.GitHubUrl
+                RulesPath    = (Join-Path $RepoPath ([string]$d.RulesFile))
+                MirrorPath   = [System.IO.Path]::GetFullPath($mirror)
+                ObjectFormat = [string]$d.ObjectFormat
+            })
+    }
+    $dupes = @($runs | Group-Object MirrorPath | Where-Object Count -gt 1)
+    if ($dupes.Count -gt 0) { throw "Two targets share the publish-repo folder $($dupes[0].Name); each target needs its own MirrorFolder." }
+}
+else {
+    if (-not $RulesPath) { $RulesPath = Join-Path $RepoPath 'GitTools\GitHubPublish.rules' }
+    $runs.Add([pscustomobject]@{ Name = ''; GitHubUrl = $GitHubUrl; RulesPath = $RulesPath; MirrorPath = [System.IO.Path]::GetFullPath($MirrorPath); ObjectFormat = $ObjectFormat })
+}
+foreach ($run in $runs) {
+    if (-not (Test-Path -LiteralPath $run.RulesPath -PathType Leaf)) { throw "Rules file not found: $($run.RulesPath)" }
+    if ($run.MirrorPath -like '*OneDrive*') { throw "Keep the publish repo outside OneDrive (got $($run.MirrorPath))." }
+}
 $script:ExitCode = 0
 
 function Invoke-Publish {
@@ -309,7 +424,9 @@ function Invoke-Publish {
         [Parameter(Mandatory)][string]$GitHubUrl,
         [Parameter(Mandatory)][string]$ObjectFormat,
         [Parameter(Mandatory)][int]$MaxFileMB,
-        [string[]]$AcceptFinding = @()
+        [Parameter(Mandatory)][string]$BlockTermsPath,
+        [string[]]$AcceptFinding = @(),
+        [switch]$ReplaceRemoteHistory
     )
     Write-Host ("{0} v{1} | Mode: {2}" -f $ScriptName, $ScriptVersion, $(if ($Preview) { 'Preview' } else { 'Publish' }))
     Write-Host "  Source : $RepoPath ($Branch, must match $SourceRemote/$Branch)"
@@ -490,35 +607,82 @@ function Invoke-Publish {
         $pushCode = $LASTEXITCODE
         $pushOut | ForEach-Object { Write-Host "    $_" }
         if ($pushCode -ne 0) {
-            if (($pushOut -join ' ') -match 'does not support this repository''s hash algorithm|object-format') {
+            $pushText = $pushOut -join ' '
+            if ($pushText -match 'does not support this repository''s hash algorithm|object-format') {
                 throw "GitHub refused the push: the GitHub repo was not created as $ObjectFormat. Recreate it with the $ObjectFormat object format (GitHub web page or REST API), or use -ObjectFormat to match it."
             }
-            throw "git push failed (exit $pushCode)."
+            if ($pushText -match 'GH006|protected branch') {
+                throw "GitHub refused the push: main is a protected branch on $GitHubUrl. Ask the repo administrator to allow the push (or recreate the repo empty)."
+            }
+            if ($pushText -notmatch 'non-fast-forward|fetch first|\[rejected\]') { throw "git push failed (exit $pushCode)." }
+            if (-not $ReplaceRemoteHistory) {
+                Write-Warning ("GitHub main ({0}) holds commits this publisher did not make (for example a commit made in GitHub Desktop or on the GitHub web page), so it was not overwritten. Check what is there, then rerun with -ReplaceRemoteHistory to replace GitHub main with the clean snapshot." -f $remoteHead.Substring(0, [Math]::Min(10, $remoteHead.Length)))
+                $script:ExitCode = 2
+                return
+            }
+            $replaceText = "REPLACE GitHub main $($remoteHead.Substring(0, [Math]::Min(10, $remoteHead.Length))) with $($mirrorHead.Substring(0, 10)); the commits now on GitHub main are dropped from it"
+            if (-not $PSCmdlet.ShouldProcess($GitHubUrl, $replaceText)) { Write-Host '  GitHub main not replaced.'; return }
+            $pushOut = Invoke-Git @('-C', $MirrorPath, 'push', "--force-with-lease=main:$remoteHead", '-u', 'github', 'main') -AllowFailure
+            $pushCode = $LASTEXITCODE
+            $pushOut | ForEach-Object { Write-Host "    $_" }
+            if ($pushCode -ne 0) {
+                if (($pushOut -join ' ') -match 'GH006|protected branch') {
+                    throw "GitHub refused the replace: main is a protected branch on $GitHubUrl. Ask the repo administrator to allow force pushes to main for this one push, or to recreate the repo empty."
+                }
+                throw "Replacing GitHub main failed (exit $pushCode). If GitHub main changed since it was read, nothing was replaced: check it and run again."
+            }
+            Write-Host '  Replaced GitHub main with the clean snapshot.'
         }
-        Write-Host '  Pushed to GitHub.'
+        else { Write-Host '  Pushed to GitHub.' }
+        $after = Invoke-Git @('-C', $MirrorPath, 'ls-remote', '--heads', 'github', 'main')
+        $afterHead = ''
+        if ($after.Count -gt 0 -and $after[0] -match '^([0-9a-f]+)\s') { $afterHead = $Matches[1] }
+        if ($afterHead -ne $mirrorHead) { throw "GitHub main reads back as '$afterHead', expected $mirrorHead." }
+        Write-Host "  Verified: GitHub main = $($mirrorHead.Substring(0, 10))"
     }
     else { Write-Host '  Not pushed.' }
 }
 
-try {
-    $publishArgs = @{
-        Branch        = $Branch
-        SourceRemote  = $SourceRemote
-        GitHubUrl     = $GitHubUrl
-        ObjectFormat  = $ObjectFormat
-        MaxFileMB     = $MaxFileMB
-        AcceptFinding = $AcceptFinding
+$results = [System.Collections.Generic.List[object]]::new()
+foreach ($run in $runs) {
+    $script:ExitCode = 0
+    $RulesPath = (Resolve-Path -LiteralPath $run.RulesPath).ProviderPath
+    $MirrorPath = $run.MirrorPath
+    $label = if ($run.Name) { "-$($run.Name)" } else { '' }
+    $manifestPath = Join-Path $OutputFolder ("GitHubPublish{0}-{1}-{2}.csv" -f $label, $(if ($Preview) { 'Preview' } else { 'Run' }), $stamp)
+    $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("ptcc-ghpub-" + [guid]::NewGuid().ToString('N'))
+    $tempIndex = Join-Path ([System.IO.Path]::GetTempPath()) ("ptcc-ghidx-" + [guid]::NewGuid().ToString('N'))
+    if ($run.Name) { Write-Host ''; Write-Host "=== Target: $($run.Name) ===" }
+    try {
+        $publishArgs = @{
+            Branch               = $Branch
+            SourceRemote         = $SourceRemote
+            GitHubUrl            = $run.GitHubUrl
+            ObjectFormat         = $run.ObjectFormat
+            MaxFileMB            = $MaxFileMB
+            AcceptFinding        = $AcceptFinding
+            BlockTermsPath       = $BlockTermsPath
+            ReplaceRemoteHistory = $ReplaceRemoteHistory
+        }
+        Invoke-Publish @publishArgs
     }
-    Invoke-Publish @publishArgs
+    catch {
+        $script:ExitCode = 1
+        Write-Error $_ -ErrorAction Continue
+    }
+    finally {
+        Remove-Item Env:\GIT_INDEX_FILE -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue -WhatIf:$false }
+    }
+    $results.Add([pscustomobject]@{ Target = $(if ($run.Name) { $run.Name } else { '(parameters)' }); ExitCode = $script:ExitCode })
 }
-catch {
-    $script:ExitCode = 1
-    Write-Error $_ -ErrorAction Continue
+$script:ExitCode = [int](($results | Measure-Object -Property ExitCode -Maximum).Maximum)
+if ($runs.Count -gt 1) {
+    Write-Host ''
+    Write-Host '== Targets =='
+    $results | ForEach-Object { Write-Host ("    {0,-20} exit {1}" -f $_.Target, $_.ExitCode) }
 }
-finally {
-    Remove-Item Env:\GIT_INDEX_FILE -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue -WhatIf:$false }
-}
+Write-Host ("{0} v{1} finished, exit {2}" -f $ScriptName, $ScriptVersion, $script:ExitCode)
 exit $script:ExitCode
 
 # End of Script

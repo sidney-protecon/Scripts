@@ -33,22 +33,32 @@
 + Fix-ExportDedup-And-LiveStatusExplained.ps1
 + Get-MigrationStatus.ps1
 + Get-PTCCMailboxSizesForBatching.ps1
++ Get-PTCCMigrationLogInventory.ps1
 + Get-PTCCMrmHoldStatus.ps1
 + Install-M365MigrationModules.ps1
 + Install-PTCCPS7AndVSCode.ps1
 + Install-SharePointSqlServer.ps1
 + Invoke-IPCleanupExecute.ps1
 + Invoke-PTCCIPCleanupScan.ps1
++ Invoke-PTCCIPCleanupScanRemote.ps1
++ Invoke-PTCCMappingAudit.ps1
 + Invoke-TenantCleanup.ps1
 + Merge-KeraunosFullMatchMap.ps1
++ Merge-PTCCBatchInventory.ps1
 + Push-PTCCBatchesToServers.ps1
++ Register-KeraunosMergeScheduledTask.ps1
 + Remove-PTCCDuplicateSourceRows.ps1
++ Remove-PTCCSecureFile.ps1
 + Request-SPOPersonalSiteBulkProvisioning.ps1
 + Set-PTCCMrmHold.ps1
 + sharegate_compare.py
 + sharegate_lookup.py
++ sharegate_migration_analyzer.py
 + Sync-PTCCBatchDestinations.ps1
 + Sync-PTCCBatchesFromHistory.ps1
++ Test-PTCCTeamsChannelSites.ps1
++ Update-PTCCCopyingMailboxes.ps1
++ Update-PTCCMigrationTracker.ps1
 + Verify-DestinationMailboxes.ps1
 
 # --- Exclude: personal ---
